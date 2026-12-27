@@ -35,13 +35,21 @@
       "properties": {
         "vscode-gjf.execJarPath": {
           "type": "string",
+          "scope": "resource",
           "default": "",
           "description": "Path of `google-java-format` jar file for unix like system"
         },
         "vscode-gjf.win32ExecJarPath": {
           "type": "string",
+          "scope": "resource",
           "default": "",
           "description": "Path of `google-java-format` jar file for Windows"
+        },
+        "vscode-gjf.win32JavaPath": {
+          "type": "string",
+          "scope": "resource",
+          "default": "java",
+          "description": "Java executable on Windows. Use java for PATH lookup or an absolute or workspace-relative path."
         },
         "vscode-gjf.useAOSPStyle": {
           "type": "boolean",
