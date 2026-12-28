@@ -6,7 +6,8 @@
 
 // The module 'vscode' contains the VS Code extensibility API
 // Import the module and reference it with the alias vscode in your code below
-import { execSync, ExecSyncOptionsWithStringEncoding } from 'child_process';
+import { execFileSync, ExecFileSyncOptionsWithStringEncoding } from 'child_process';
+import * as path from 'path';
 import { platform } from 'os';
 import * as vscode from 'vscode';
 
@@ -15,19 +16,14 @@ const gjfDocumentFilter: vscode.DocumentFilter = {
 	scheme: 'file'
 };
 
-interface GJFConfigOptions {
-	execJarPath: string, /* Path of google-java-format jar file for unix like system */
-	win32ExecJarPath: string, /* Path of google-java-format jar file for Windows */
-	useAOSPStyle: boolean /* Use AOSP style instead of Google Style */
-}
-
-function getGJFConfigOptions(): GJFConfigOptions {
-	let _gjfConfig = workspaceConfigurationOf('vscode-gjf');
-	return {
-		execJarPath: _gjfConfig.get<string>('execJarPath') as string,
-		win32ExecJarPath: _gjfConfig.get<string>('win32ExecJarPath') as string,
-		useAOSPStyle: _gjfConfig.get<boolean>('useAOSPStyle') as boolean
-	};
+export function resolveFormatterPath(value: string, folder?: string): string {
+	if (path.isAbsolute(value)) {
+		return value;
+	}
+	if (!folder) {
+		throw new Error('Relative formatter paths require a workspace folder for the Java file.');
+	}
+	return path.resolve(folder, value.replace(/^\$\{workspaceFolder\}([\\/]+|$)/, ''));
 }
 
 class GJFDocumentRangeFormattingEditProvider implements vscode.DocumentRangeFormattingEditProvider {
@@ -41,45 +37,39 @@ class GJFDocumentRangeFormattingEditProvider implements vscode.DocumentRangeForm
 			return Promise.resolve([]);
 		}
 
-		let gjfConfigOptions = getGJFConfigOptions();
-
 		try {
-			let _cmdOptions: string = '--skip-removing-unused-imports';
-			if (gjfConfigOptions.useAOSPStyle) { _cmdOptions += ' --aosp'; }
-			_cmdOptions += ' -';
-			let _stdout: string = _execGJFJarSync(gjfConfigOptions, document.getText(), _cmdOptions);
+			let _stdout = _execGJFJarSync(document, false);
 			return Promise.resolve([vscode.TextEdit.replace(range, _stdout)]);
 		} catch (e) {
-			_resolveExecJarPathError(gjfConfigOptions, e);
+			vscode.window.showErrorMessage(`Run vscode-gjf with error: ${e}`);
 			return Promise.reject(e);
 		}
 	}
 }
 
 
-function _execGJFJarSync(gjfConfigOptions: GJFConfigOptions, input: string, cmdOptions: string): string {
-	const gjfJarPath = platform() === "win32" ? gjfConfigOptions.win32ExecJarPath : gjfConfigOptions.execJarPath;
-	return execSync(`java -jar ${gjfJarPath} ${cmdOptions}`, {
-		encoding: workspaceConfigurationOf('files').get('encoding') as string,
-		input: input,
-		windowsHide: true
-	} as ExecSyncOptionsWithStringEncoding);
-}
-
-function _resolveExecJarPathError(gjfConfigOptions: GJFConfigOptions, e: any) {
-	if (platform() === "win32" && gjfConfigOptions.win32ExecJarPath.trim() === '') {
-		vscode.window.showErrorMessage(
-			'vscode-gjf.win32ExecJarPath is not defined'
-		);
-	} else if (gjfConfigOptions.execJarPath.trim() === '') {
-		vscode.window.showErrorMessage(
-			'vscode-gjf.execJarPath is not defined'
-		);
-	} else {
-		vscode.window.showErrorMessage(
-			`Run vscode-gjf with error: ${e}`
-		);
+function _execGJFJarSync(document: vscode.TextDocument, importsOnly: boolean): string {
+	const config = workspaceConfigurationOf('vscode-gjf', document.uri);
+	const folder = vscode.workspace.getWorkspaceFolder(document.uri)?.uri.fsPath;
+	const windows = platform() === 'win32';
+	const jarSetting = windows ? 'win32ExecJarPath' : 'execJarPath';
+	const jar = config.get<string>(jarSetting, '');
+	if (!jar.trim()) {
+		throw new Error(`vscode-gjf.${jarSetting} is not defined`);
 	}
+	const java = windows ? config.get<string>('win32JavaPath', 'java') : 'java';
+	const executable = !java.trim() || java === 'java' ? 'java' : resolveFormatterPath(java, folder);
+	const args = ['-jar', resolveFormatterPath(jar, folder),
+		importsOnly ? '--fix-imports-only' : '--skip-removing-unused-imports'];
+	if (!importsOnly && config.get<boolean>('useAOSPStyle')) {
+		args.push('--aosp');
+	}
+	args.push('-');
+	return execFileSync(executable, args, {
+		encoding: workspaceConfigurationOf('files', document.uri).get('encoding') as string,
+		input: document.getText(),
+		windowsHide: true
+	} as ExecFileSyncOptionsWithStringEncoding);
 }
 
 
@@ -89,14 +79,11 @@ function rangeOfDocument(document: vscode.TextDocument): vscode.Range {
 }
 
 function _vscodeGJFFixImportsOnly(textEditor: vscode.TextEditor, edit: vscode.TextEditorEdit) {
-	let gjfConfigOptions = getGJFConfigOptions();
 	try {
-		let _cmdOptions: string = `--fix-imports-only -`;
-		let _input = textEditor.document.getText();
-		let _stdout = _execGJFJarSync(gjfConfigOptions, _input, _cmdOptions);
+		let _stdout = _execGJFJarSync(textEditor.document, true);
 		edit.replace(rangeOfDocument(textEditor.document), _stdout);
 	} catch (e) {
-		_resolveExecJarPathError(gjfConfigOptions, e);
+		vscode.window.showErrorMessage(`Run vscode-gjf with error: ${e}`);
 	}
 }
 
